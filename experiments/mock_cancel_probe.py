@@ -28,7 +28,7 @@ def wait_for(node, condition, timeout):
         rclpy.spin_once(node, timeout_sec=min(0.05, max(0.0, deadline - monotonic())))
 
 
-def load_goal(path):
+def load_goal(path, minimum_duration=0.5):
     goal = FollowJointTrajectory.Goal()
     goal.trajectory.joint_names = JOINTS
     previous_time = -1.0
@@ -44,12 +44,12 @@ def load_goal(path):
             point.positions = positions
             point.time_from_start = Duration(seconds=0.5 + 2 * time_s).to_msg()
             goal.trajectory.points.append(point)
-    if len(goal.trajectory.points) < 2 or previous_time < 0.5:
-        raise ValueError("Use a planned trajectory with at least 0.5 seconds of motion")
+    if len(goal.trajectory.points) < 2 or previous_time < minimum_duration:
+        raise ValueError("Trajectory has insufficient points or duration")
     return goal
 
 
-def run_probe(node, goal):
+def run_probe(node, goal, handoff=None):
     samples = []
 
     def on_state(message):
@@ -91,14 +91,55 @@ def run_probe(node, goal):
 
     wait_for(node, settled, 5)
     final_time, positions = samples[-1]
-    node.destroy_subscription(subscription)
-    return {
+    report = {
         "terminal_action_status": "CANCELED",
         "cancel_to_result_ms": (canceled - requested) * 1000,
         "cancel_to_stable_observation_ms": (final_time - requested) * 1000,
         "joint_names": JOINTS,
         "stopped_positions_rad": positions,
     }
+    if handoff is not None:
+        stopped_path = handoff / "stopped.json"
+        temporary = handoff / "stopped.tmp"
+        temporary.write_text(json.dumps(report), encoding="utf-8")
+        temporary.replace(stopped_path)
+        replanned_path = handoff / "replanned.csv"
+        wait_for(node, replanned_path.is_file, 150)
+        new_goal = load_goal(replanned_path, minimum_duration=0.0)
+        gap = max(abs(a - b) for a, b in zip(
+            new_goal.trajectory.points[0].positions, samples[-1][1]))
+        if gap > 1e-4:
+            raise RuntimeError(f"Controller state shifted before resuming: {gap:.6g} rad")
+        errors = []
+
+        def on_feedback(message):
+            feedback = message.feedback
+            positions = feedback.actual.positions
+            targets = feedback.desired.positions
+            if feedback.joint_names == JOINTS and len(positions) == len(targets) == 7:
+                errors.append([a - b for a, b in zip(positions, targets)])
+
+        sent = client.send_goal_async(new_goal, feedback_callback=on_feedback)
+        wait_for(node, sent.done, 5)
+        handle = sent.result()
+        if not handle.accepted:
+            raise RuntimeError("Controller rejected the replanned trajectory")
+        resumed = handle.get_result_async()
+        wait_for(node, resumed.done, 30)
+        outcome = resumed.result()
+        if outcome.status != GoalStatus.STATUS_SUCCEEDED or outcome.result.error_code != 0:
+            raise RuntimeError("Replanned trajectory execution failed")
+        if not errors:
+            raise RuntimeError("Replanned trajectory returned no usable tracking feedback")
+        report["resumed_status"] = "SUCCEEDED"
+        report["resumed_start_gap_rad"] = gap
+        report["resumed_feedback_samples"] = len(errors)
+        report["resumed_joint_rmse_rad"] = [
+            math.sqrt(sum(value**2 for value in joint) / len(errors))
+            for joint in zip(*errors)
+        ]
+    node.destroy_subscription(subscription)
+    return report
 
 
 def main():
@@ -106,12 +147,13 @@ def main():
     parser.add_argument("--mock-only", action="store_true", required=True)
     parser.add_argument("trajectory", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--handoff", type=Path)
     args = parser.parse_args()
     goal = load_goal(args.trajectory)
     rclpy.init(args=[])
     node = rclpy.create_node("panda_mock_cancel_probe")
     try:
-        result = run_probe(node, goal)
+        result = run_probe(node, goal, args.handoff)
         payload = json.dumps(result, indent=2) + "\n"
         args.output.write_text(payload, encoding="utf-8")
         print(payload)
