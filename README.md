@@ -342,6 +342,23 @@ after the state checks or planner attempt, with GPU synchronization outside
 the start boundary and inside the end boundary. It includes renderer setup,
 reconstruction, and world updates. Planner solve time is recorded separately.
 
+On the RTX 4090, the ground-truth branch succeeded in 29 of 30 scenes
+and the depth branch in 28 of 30. One scene had no valid blocker, so its
+depth trial was not attempted. Of the 29 attempted depth trials, one
+returned `IK_FAIL`. A single paired run does not identify whether the
+center estimate caused the failure.
+
+| Depth metric | P50 | P95 | Samples |
+|---|---:|---:|---:|
+| Box-center error | 0.93 mm | 1.66 mm | 29 |
+| Depth-to-replanning attempt | 142.94 ms | 311.45 ms | 29 |
+| Planner solve time | 71.40 ms | 135.83 ms | 28 successes |
+
+The next execution test is a mock-controller handoff from an interrupted
+trajectory to a replan from the stopped joint state. Hardware validation
+depends on the actual robot model, its supported ROS 2 driver and controller,
+calibration, and lab-approved safety procedures.
+
 ## Limitations
 
 - The baseline injects obstacle poses directly. The depth experiment uses simulated frames, simulator object labels, and known box dimensions.
