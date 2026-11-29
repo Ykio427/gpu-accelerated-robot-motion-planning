@@ -1,6 +1,7 @@
 """Replan a mock-controller trajectory from its observed stopped state."""
 
 import csv
+from collections import Counter
 import json
 import sys
 from pathlib import Path
@@ -30,19 +31,45 @@ def main():
     nearest = int(np.argmin(np.linalg.norm(old - q, axis=1)))
     centers = end_effector_positions(planner, tensor_args, old)
 
-    for index in range(max(nearest + 2, len(old) // 2), len(old) - 1, 3):
+    base_world = load_base_world()
+    update_world(planner, base_world)
+    start_valid, start_status = planner.check_start_state(start)
+    if not valid_flag(start_valid):
+        raise RuntimeError(f"Measured stopped state is invalid before obstacle insertion: {start_status}")
+    terminal_state = joint_state(tensor_args, old[-1])
+    terminal_valid, terminal_status = planner.check_start_state(terminal_state)
+    if not valid_flag(terminal_valid):
+        raise RuntimeError(f"Original terminal state is invalid in the base world: {terminal_status}")
+
+    failures = Counter()
+    candidates = [
+        (index, width)
+        for width in (0.025, 0.035, 0.045)
+        for index in range(max(nearest + 2, len(old) // 4), len(old) - 2, 2)
+    ]
+    for index, width in candidates:
         world = load_base_world()
         world.setdefault("cuboid", {})["stop_replan_blocker"] = {
             "pose": [*centers[index].tolist(), 1.0, 0.0, 0.0, 0.0],
-            "dims": [0.035, 0.035, 0.06],
+            "dims": [width, width, max(0.04, width * 1.5)],
         }
         update_world(planner, world)
-        start_valid, _ = planner.check_start_state(start)
-        old_valid, _ = planner.check_start_state(joint_state(tensor_args, old[index]))
-        if not valid_flag(start_valid) or valid_flag(old_valid):
+        start_valid, status = planner.check_start_state(start)
+        if not valid_flag(start_valid):
+            failures[f"START_{status}"] += 1
             continue
-        plan, _ = solve(planner, start, goal, attempts=32)
+        terminal_valid, status = planner.check_start_state(terminal_state)
+        if not valid_flag(terminal_valid):
+            failures[f"TERMINAL_{status}"] += 1
+            continue
+        old_valid, status = planner.check_start_state(joint_state(tensor_args, old[index]))
+        if valid_flag(old_valid) or "WORLD_COLLISION" not in str(status):
+            failures[f"OLD_PATH_{status}"] += 1
+            continue
+        plan, status = solve(planner, start, goal, attempts=32)
         if plan is None:
+            failures[f"REPLAN_{status}"] += 1
+            print(f"Candidate {index}, width {width:.3f} m: {status}", flush=True)
             continue
         positions = plan["positions"]
         gap = float(np.max(np.abs(positions[0] - q)))
@@ -56,7 +83,10 @@ def main():
         print(json.dumps({"blocked_waypoint": index, "start_gap_rad": gap,
                           "solve_ms": plan["latency_ms"], "waypoints": len(positions)}))
         return
-    raise RuntimeError("No executable replan found from the measured stopped state")
+    raise RuntimeError(
+        f"No executable replan from stopped state near old waypoint {nearest}. "
+        f"Candidates: {len(candidates)}. Failure counts: {dict(failures)}"
+    )
 
 
 if __name__ == "__main__":
