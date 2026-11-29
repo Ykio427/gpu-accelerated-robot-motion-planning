@@ -304,14 +304,31 @@ This controlled mode renders each candidate in a separate overhead scene,
 uses simulator segmentation and known box dimensions, and sends the recovered
 center to cuRobo's collision world. The existing current-state and blocked-path
 checks still gate replanning toward the original terminal pose. Its artifacts
-use the `curobo_depth_replanning` prefix. The local depth fixture has been
-validated independently. The GPU integration requires a Slurm run.
+use the `curobo_depth_replanning` prefix.
+
+### RTX 4090 validation
+
+In one controlled run, the camera captured 172 box pixels and the recovered
+center was 0.153 mm from simulation ground truth. The updated collision model
+preserved the current state and invalidated a later state on the original
+trajectory. cuRobo replanned to the original terminal pose with 62 waypoints.
+
+| Metric | Result |
+|---|---:|
+| Initial planner solve time | 146.22 ms |
+| Replanning solve time | 78.91 ms |
+| Minimum end-effector-to-box-center distance, original path | approximately 0.2 mm |
+| Minimum end-effector-to-box-center distance, replanned path | 123.6 mm |
+
+Solve times exclude depth rendering, point reconstruction, candidate selection,
+and collision-world updates. The distance is measured from the end effector
+to the box center. Whole-robot collision clearance was not measured.
 
 ## Limitations
 
-- Dynamic obstacles are injected programmatically rather than reconstructed from a live depth camera.
+- The baseline injects obstacle poses directly. The depth experiment uses simulated frames, simulator object labels, and known box dimensions.
 - EE-center distance is an interpretable visualization metric; full safety assessment must use whole-robot collision distance.
-- MuJoCo is currently used for trajectory playback and rendering, not a tuned low-level torque controller.
+- MuJoCo provides simulated depth rendering and kinematic trajectory playback. Torque control has not been evaluated.
 - The benchmark covers 30 deterministic scenes on one robot and one GPU.
 - Real-robot safety and controller validation remain future work.
 
