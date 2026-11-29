@@ -12,6 +12,16 @@ from curobo_multiscene_benchmark import (
     JOINT_NAMES, load_base_world, update_world, solve, terminal_goal,
     make_planner, joint_state, end_effector_positions, valid_flag,
 )
+from curobo_dynamic_replanning import plan_with_dynamic_obstacle
+
+
+def prepare_initial_trajectory(output_path):
+    """Use the same initial motion as the validated dynamic-obstacle demo."""
+    result = plan_with_dynamic_obstacle()
+    positions = result["initial"]
+    times = np.arange(len(positions)) * result["initial_dt"]
+    np.savetxt(output_path, np.column_stack([times, positions]), delimiter=",",
+               header="time_s," + ",".join(JOINT_NAMES), comments="")
 
 
 def main():
@@ -98,4 +108,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--prepare":
+        prepare_initial_trajectory(Path(sys.argv[2]))
+    else:
+        main()

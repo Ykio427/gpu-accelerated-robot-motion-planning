@@ -68,7 +68,7 @@ def run_probe(node, goal, handoff=None):
     if not handle.accepted:
         raise RuntimeError("Mock controller rejected the trajectory")
     result = handle.get_result_async()
-    trigger = monotonic() + 0.75
+    trigger = monotonic() + (0.62 if handoff is not None else 0.75)
     wait_for(node, lambda: result.done() or monotonic() >= trigger, 2)
     if result.done():
         raise RuntimeError("Trajectory ended before cancellation")
@@ -157,6 +157,8 @@ def main():
         payload = json.dumps(result, indent=2) + "\n"
         args.output.write_text(payload, encoding="utf-8")
         print(payload)
+    except KeyboardInterrupt:
+        raise SystemExit("Mock probe interrupted before completion") from None
     finally:
         node.destroy_node()
         if rclpy.ok():

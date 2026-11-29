@@ -22,8 +22,12 @@ trap "kill -INT $launch_pid 2>/dev/null || true; wait $launch_pid 2>/dev/null ||
 for ((attempt = 0; attempt < 100; attempt++)); do
   if grep -aEq "Configured and activated.*panda_arm_controller" "$log" &&
      grep -aEq "Configured and activated.*joint_state_broadcaster" "$log"; then
+    trajectory=/workspace/experiments/results/panda_curobo_trajectory.csv
+    if [[ "${1:-}" == --handoff ]]; then
+      trajectory="$2/initial.csv"
+    fi
     python3 /workspace/experiments/mock_cancel_probe.py --mock-only \
-      /workspace/experiments/results/panda_curobo_trajectory.csv \
+      "$trajectory" \
       /workspace/experiments/results/panda_mock_cancel.json "$@"
     exit
   fi

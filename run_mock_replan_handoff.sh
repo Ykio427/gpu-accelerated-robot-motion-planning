@@ -6,6 +6,7 @@ source .venv-curobo/bin/activate
 export MUJOCO_GL=egl MPLBACKEND=Agg CUROBO_USE_LRU_CACHE=1
 mkdir -p experiments/results
 session=$(mktemp -d experiments/results/mock_handoff.XXXXXXXX)
+timeout 125s python experiments/replan_from_stop.py --prepare "$session/initial.csv"
 timeout --signal=INT --kill-after=10s 240s bash run_mock_cancel_probe.sh \
   --handoff "${session##*/}" &
 probe_pid=$!
@@ -22,7 +23,7 @@ until [[ -f "$session/stopped.json" ]]; do
 done
 
 timeout 125s python experiments/replan_from_stop.py "$session/stopped.json" \
-  experiments/results/panda_curobo_trajectory.csv "$session/replanned.csv" \
+  "$session/initial.csv" "$session/replanned.csv" \
   | tee "$session/planning.log"
 wait "$probe_pid"
 echo "Handoff artifacts: $session"
