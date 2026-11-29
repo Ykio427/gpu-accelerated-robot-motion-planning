@@ -20,4 +20,8 @@ python experiments/curobo_multiscene_benchmark.py
 
 echo
 echo "Multi-scene benchmark artifacts:"
+if [[ "${PANDA_DEPTH_PAIRED:-0}" == 1 ]]; then
+  ls -lh experiments/results/depth_paired_runs.csv experiments/results/depth_paired_summary.json
+  exit 0
+fi
 ls -lh   experiments/results/multiscene_runs.csv   experiments/results/multiscene_summary.json   experiments/results/multiscene_benchmark.png   experiments/results/MULTISCENE_BENCHMARK.md

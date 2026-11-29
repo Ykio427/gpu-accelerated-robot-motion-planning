@@ -324,6 +324,24 @@ Solve times exclude depth rendering, point reconstruction, candidate selection,
 and collision-world updates. The distance is measured from the end effector
 to the box center. Whole-robot collision clearance was not measured.
 
+### Paired depth benchmark
+
+```bash
+srun --gpus=1 env PANDA_DEPTH_PAIRED=1 bash run_multiscene_benchmark.sh
+```
+
+Each of the 30 fixed-seed scenes shares one initial trajectory, trigger state,
+selected box, and terminal pose. Ground-truth replanning runs first. The depth
+trial uses the estimated center of that same box and rechecks the trigger and
+blocked states. Scenes without a valid blocker remain in the report as
+unattempted depth trials. The CSV and JSON are saved as
+`depth_paired_runs.csv` and `depth_paired_summary.json`.
+
+Depth pipeline timing starts before the simulated frame is rendered and ends
+after the state checks or planner attempt, with GPU synchronization outside
+the start boundary and inside the end boundary. It includes renderer setup,
+reconstruction, and world updates. Planner solve time is recorded separately.
+
 ## Limitations
 
 - The baseline injects obstacle poses directly. The depth experiment uses simulated frames, simulator object labels, and known box dimensions.

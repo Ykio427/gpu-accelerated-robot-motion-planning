@@ -2,10 +2,13 @@
 """Run deterministic multi-scene cuRobo planning and obstacle replanning benchmarks."""
 
 import csv
+from collections import Counter
+from copy import deepcopy
 import json
 import math
 import os
 from pathlib import Path
+from time import perf_counter
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -238,7 +241,43 @@ def empty_row(scene_id, offset, status):
     }
 
 
-def run_scene(planner, tensor_args, retract, offset, scene_id):
+def run_depth_pair(planner, blocker, blocked_state, goal):
+    from mujoco_depth_fixture import capture_box_center
+
+    result = {"depth_status": "CAPTURE_FAILED", "depth_success": False}
+    torch.cuda.synchronize()
+    started = perf_counter()
+    try:
+        center, count, _ = capture_box_center(blocker["position"], blocker["dims"])
+        result["depth_point_count"] = count
+        result["depth_center_error_m"] = float(np.linalg.norm(center - blocker["position"]))
+        result["depth_status"] = "WORLD_UPDATE_FAILED"
+        world = deepcopy(blocker["world"])
+        world["cuboid"]["benchmark_blocker"]["pose"][:3] = center.tolist()
+        update_world(planner, world)
+
+        result["depth_status"] = "STATE_CHECK_FAILED"
+        start_valid, _ = planner.check_start_state(blocker["replan_start"])
+        future_valid, _ = planner.check_start_state(blocked_state)
+        if not valid_flag(start_valid):
+            result["depth_status"] = "DEPTH_START_INVALID"
+        elif valid_flag(future_valid):
+            result["depth_status"] = "DEPTH_FUTURE_NOT_BLOCKED"
+        else:
+            result["depth_status"] = "DEPTH_SOLVE_EXCEPTION"
+            plan, status = solve(planner, blocker["replan_start"], goal, attempts=32)
+            result["depth_status"] = "SUCCESS" if plan is not None else "REPLAN_" + status
+            if plan is not None:
+                result["depth_success"] = True
+                result["depth_solve_ms"] = plan["latency_ms"]
+    except Exception as error:
+        result["depth_error_message"] = str(error)
+    torch.cuda.synchronize()
+    result["depth_pipeline_ms"] = (perf_counter() - started) * 1000
+    return result
+
+
+def run_scene(planner, tensor_args, retract, offset, scene_id, *, paired=False):
     base_world = load_base_world()
     update_world(planner, base_world)
 
@@ -291,6 +330,10 @@ def run_scene(planner, tensor_args, retract, offset, scene_id):
         goal_exact,
         attempts=32,
     )
+    depth = {}
+    if paired:
+        blocked_state = joint_state(tensor_args, initial[blocker["path_index"]])
+        depth = run_depth_pair(planner, blocker, blocked_state, goal_exact)
     if replanned is None:
         row = empty_row(
             scene_id,
@@ -302,7 +345,7 @@ def run_scene(planner, tensor_args, retract, offset, scene_id):
             blocker["path_fraction"],
             5,
         )
-        return row
+        return {**row, **depth}
 
     positions = replanned["positions"]
     ee_positions = end_effector_positions(
@@ -353,6 +396,7 @@ def run_scene(planner, tensor_args, retract, offset, scene_id):
         "blocker_dz_m": round(float(blocker["dims"][2]), 6),
         "trajectory_points": int(len(positions)),
         "error_message": "",
+        **depth,
     }
 
 
@@ -576,6 +620,41 @@ The benchmark changes the Cartesian target and constructs a collision obstacle o
     REPORT_PATH.write_text(report, encoding="utf-8")
 
 
+def write_paired_results(rows):
+    for row in rows:
+        row.setdefault("depth_status", "NOT_RUN_" + row["status"])
+        row.setdefault("depth_success", False)
+    csv_path = RESULT_DIR / "depth_paired_runs.csv"
+    columns = list(dict.fromkeys(key for row in rows for key in row))
+    with csv_path.open("w", newline="", encoding="utf-8") as output:
+        writer = csv.DictWriter(output, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    summary = {
+        "random_seed": RANDOM_SEED,
+        "scenes": len(rows),
+        "depth_attempted": sum(not row["depth_status"].startswith("NOT_RUN_") for row in rows),
+        "truth_successes": sum(row["success"] for row in rows),
+        "depth_successes": sum(row["depth_success"] for row in rows),
+        "depth_status_counts": dict(Counter(row["depth_status"] for row in rows)),
+        "outcome_pairs": dict(Counter(
+            f"truth={row['success']}, depth={row['depth_success']}" for row in rows
+        )),
+    }
+    for key in ("depth_center_error_m", "depth_pipeline_ms", "depth_solve_ms"):
+        values = [row[key] for row in rows if key in row]
+        summary[key] = {
+            "count": len(values),
+            "p50": percentile(values, 50) if values else None,
+            "p95": percentile(values, 95) if values else None,
+        }
+    summary_path = RESULT_DIR / "depth_paired_summary.json"
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    print(f"Runs: {csv_path}\nSummary: {summary_path}")
+
+
 def main():
     if not torch.cuda.is_available():
         raise RuntimeError(
@@ -594,6 +673,7 @@ def main():
     planner, tensor_args = make_planner()
     retract = planner.get_retract_config()
 
+    paired = os.environ.get("PANDA_DEPTH_PAIRED") == "1"
     rows = []
     print(f"[2/4] Running {N_SCENES} deterministic scenes...")
     for index, offset in enumerate(offsets, start=1):
@@ -604,6 +684,7 @@ def main():
                 retract,
                 offset,
                 index,
+                paired=paired,
             )
         except Exception as error:
             row = empty_row(
@@ -624,6 +705,10 @@ def main():
             f"status={row['status']} "
             f"replan={latency}"
         )
+
+    if paired:
+        write_paired_results(rows)
+        return
 
     print("[3/4] Writing CSV, JSON, plot and Markdown report...")
     write_csv(rows)
