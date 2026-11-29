@@ -18,7 +18,23 @@ log=$(mktemp)
 ros2 launch moveit_resources_panda_moveit_config demo.launch.py \
   ros2_control_hardware_type:=mock_components >"$log" 2>&1 &
 launch_pid=$!
-trap "kill -INT $launch_pid 2>/dev/null || true; wait $launch_pid 2>/dev/null || true" EXIT
+cleanup_launch() {
+  echo "Stopping Panda mock launch (log: $log)"
+  for signal in INT TERM KILL; do
+    if ! kill -s "$signal" "$launch_pid" 2>/dev/null; then
+      break
+    fi
+    for ((poll = 0; poll < 25; poll++)); do
+      if ! kill -0 "$launch_pid" 2>/dev/null; then
+        break
+      fi
+      sleep 0.2
+    done
+  done
+  wait "$launch_pid" 2>/dev/null || true
+  echo "Panda mock launch stopped"
+}
+trap cleanup_launch EXIT
 for ((attempt = 0; attempt < 100; attempt++)); do
   if grep -aEq "Configured and activated.*panda_arm_controller" "$log" &&
      grep -aEq "Configured and activated.*joint_state_broadcaster" "$log"; then
@@ -29,6 +45,7 @@ for ((attempt = 0; attempt < 100; attempt++)); do
     python3 /workspace/experiments/mock_cancel_probe.py --mock-only \
       "$trajectory" \
       /workspace/experiments/results/panda_mock_cancel.json "$@"
+    echo "Mock probe process exited"
     exit
   fi
   sleep 0.5
