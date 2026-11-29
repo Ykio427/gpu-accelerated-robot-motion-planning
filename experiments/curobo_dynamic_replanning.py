@@ -20,6 +20,7 @@ from curobo.types.base import TensorDeviceType
 from curobo.types.math import Pose
 from curobo.types.robot import JointState
 from curobo.wrap.reacher.motion_gen import MotionGen, MotionGenConfig, MotionGenPlanConfig
+from trajectory_handoff import assemble_handoff
 
 from curobo_obstacle_visualization import (
     JOINT_NAMES,
@@ -595,15 +596,10 @@ def render_video(result, obstacles, fps=30):
 
 def save_results(result):
     RESULT_DIR.mkdir(parents=True, exist_ok=True)
-    prefix = result["initial"][: result["trigger_index"] + 1]
-    combined = np.vstack([prefix, result["replanned"][1:]])
-    phase_ids = np.concatenate(
-        [
-            np.zeros(len(prefix), dtype=np.float64),
-            np.ones(len(result["replanned"]) - 1, dtype=np.float64),
-        ]
+    times, phase_ids, combined, handoff = assemble_handoff(
+        result["initial"], result["replanned"], result["trigger_index"],
+        result["initial_dt"], result["replan_dt"],
     )
-    times = np.arange(len(combined), dtype=np.float64) * result["initial_dt"]
     np.savetxt(
         CSV_PATH,
         np.column_stack([times, phase_ids, combined]),
@@ -618,6 +614,7 @@ def save_results(result):
         "gpu": torch.cuda.get_device_name(0),
         "scenario": "dynamic obstacle enters the future path",
         "success": True,
+        "handoff": handoff,
         "trigger_fraction": TRIGGER_FRACTION,
         "initial_planning_latency_ms": round(
             result["initial_latency_ms"],

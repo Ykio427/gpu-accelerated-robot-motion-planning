@@ -354,6 +354,10 @@ center estimate caused the failure.
 | Depth-to-replanning attempt | 142.94 ms | 311.45 ms | 29 |
 | Planner solve time | 71.40 ms | 135.83 ms | 28 successes |
 
+The exported trajectory preserves the original and replanned sample intervals.
+The metrics include the maximum start-position mismatch and the change in
+finite-difference joint velocity across the join.
+
 The next execution test is a mock-controller handoff from an interrupted
 trajectory to a replan from the stopped joint state. Hardware validation
 depends on the actual robot model, its supported ROS 2 driver and controller,
