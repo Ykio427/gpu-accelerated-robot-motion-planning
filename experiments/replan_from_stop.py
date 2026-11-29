@@ -42,15 +42,22 @@ def main():
         raise RuntimeError(f"Original terminal state is invalid in the base world: {terminal_status}")
 
     failures = Counter()
+    # A box centered on the future tool can overlap a different link at the
+    # stopped pose. Probe around the future tool in the Panda base frame.
+    directions = np.vstack((np.zeros(3), np.eye(3), -np.eye(3)))
     candidates = [
-        (index, width)
-        for width in (0.025, 0.035, 0.045)
-        for index in range(max(nearest + 2, len(old) // 4), len(old) - 2, 2)
+        (index, width, center + radius * direction)
+        for index in range(max(nearest + 2, len(old) // 4), len(old) - 2, 3)
+        for center in (centers[index],)
+        for width in (0.02, 0.035)
+        for radius in (0.025, 0.045, 0.065)
+        for direction in directions
+        if radius == 0.025 or direction.any()
     ]
-    for index, width in candidates:
+    for index, width, center in candidates:
         world = load_base_world()
         world.setdefault("cuboid", {})["stop_replan_blocker"] = {
-            "pose": [*centers[index].tolist(), 1.0, 0.0, 0.0, 0.0],
+            "pose": [*center.tolist(), 1.0, 0.0, 0.0, 0.0],
             "dims": [width, width, max(0.04, width * 1.5)],
         }
         update_world(planner, world)
@@ -80,7 +87,8 @@ def main():
         np.savetxt(temporary, np.column_stack([times, positions]), delimiter=",",
                    header="time_s," + ",".join(JOINT_NAMES), comments="")
         temporary.replace(output_path)
-        print(json.dumps({"blocked_waypoint": index, "start_gap_rad": gap,
+        print(json.dumps({"blocked_waypoint": index, "blocker_center_m": center.tolist(),
+                          "start_gap_rad": gap,
                           "solve_ms": plan["latency_ms"], "waypoints": len(positions)}))
         return
     raise RuntimeError(
