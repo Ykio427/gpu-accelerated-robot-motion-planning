@@ -1,0 +1,124 @@
+"""Measure cancellation and post-cancel joint settling on a Panda mock controller."""
+
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+from time import monotonic
+
+import rclpy
+from action_msgs.msg import GoalStatus
+from control_msgs.action import FollowJointTrajectory
+from rclpy.action import ActionClient
+from rclpy.duration import Duration
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectoryPoint
+
+
+JOINTS = [f"panda_joint{i}" for i in range(1, 8)]
+
+
+def wait_for(node, condition, timeout):
+    deadline = monotonic() + timeout
+    while not condition():
+        if monotonic() >= deadline:
+            raise TimeoutError("Timed out waiting for the mock controller")
+        rclpy.spin_once(node, timeout_sec=min(0.05, max(0.0, deadline - monotonic())))
+
+
+def load_goal(path):
+    goal = FollowJointTrajectory.Goal()
+    goal.trajectory.joint_names = JOINTS
+    previous_time = -1.0
+    with path.open(newline="", encoding="utf-8") as stream:
+        for row in csv.DictReader(stream):
+            time_s = float(row["time_s"])
+            positions = [float(row[name]) for name in JOINTS]
+            if (not math.isfinite(time_s) or time_s < 0 or time_s <= previous_time or
+                    not all(map(math.isfinite, positions))):
+                raise ValueError("Invalid joint positions or waypoint timestamps")
+            previous_time = time_s
+            point = JointTrajectoryPoint()
+            point.positions = positions
+            point.time_from_start = Duration(seconds=0.5 + 2 * time_s).to_msg()
+            goal.trajectory.points.append(point)
+    if len(goal.trajectory.points) < 2 or previous_time < 0.5:
+        raise ValueError("Use a planned trajectory with at least 0.5 seconds of motion")
+    return goal
+
+
+def run_probe(node, goal):
+    samples = []
+
+    def on_state(message):
+        positions = dict(zip(message.name, message.position))
+        if all(name in positions and math.isfinite(positions[name]) for name in JOINTS):
+            samples.append((monotonic(), [positions[name] for name in JOINTS]))
+
+    subscription = node.create_subscription(JointState, "/joint_states", on_state, qos_profile_sensor_data)
+    client = ActionClient(node, FollowJointTrajectory, "/panda_arm_controller/follow_joint_trajectory")
+    if not client.wait_for_server(timeout_sec=15):
+        raise TimeoutError("Panda trajectory action is unavailable")
+    wait_for(node, lambda: bool(samples), 5)
+    sent = client.send_goal_async(goal)
+    wait_for(node, sent.done, 5)
+    handle = sent.result()
+    if not handle.accepted:
+        raise RuntimeError("Mock controller rejected the trajectory")
+    result = handle.get_result_async()
+    trigger = monotonic() + 0.75
+    wait_for(node, lambda: result.done() or monotonic() >= trigger, 2)
+    if result.done():
+        raise RuntimeError("Trajectory ended before cancellation")
+    requested = monotonic()
+    cancel = handle.cancel_goal_async()
+    wait_for(node, cancel.done, 5)
+    if not cancel.result().goals_canceling:
+        raise RuntimeError("Controller did not accept cancellation")
+    wait_for(node, result.done, 5)
+    if result.result().status != GoalStatus.STATUS_CANCELED:
+        raise RuntimeError("Trajectory did not reach CANCELED status")
+    canceled = monotonic()
+
+    def settled():
+        recent = [sample for sample in samples if sample[0] > canceled and
+                  sample[0] >= monotonic() - 0.25]
+        return (len(recent) >= 3 and recent[-1][0] - recent[0][0] >= 0.18 and
+                all(max(values) - min(values) <= 1e-4
+                    for values in zip(*(sample[1] for sample in recent))))
+
+    wait_for(node, settled, 5)
+    final_time, positions = samples[-1]
+    node.destroy_subscription(subscription)
+    return {
+        "terminal_action_status": "CANCELED",
+        "cancel_to_result_ms": (canceled - requested) * 1000,
+        "cancel_to_stable_observation_ms": (final_time - requested) * 1000,
+        "joint_names": JOINTS,
+        "stopped_positions_rad": positions,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mock-only", action="store_true", required=True)
+    parser.add_argument("trajectory", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    goal = load_goal(args.trajectory)
+    rclpy.init(args=[])
+    node = rclpy.create_node("panda_mock_cancel_probe")
+    try:
+        result = run_probe(node, goal)
+        payload = json.dumps(result, indent=2) + "\n"
+        args.output.write_text(payload, encoding="utf-8")
+        print(payload)
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
