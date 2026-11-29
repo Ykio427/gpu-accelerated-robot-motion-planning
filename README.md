@@ -358,10 +358,32 @@ The exported trajectory preserves the original and replanned sample intervals.
 The metrics include the maximum start-position mismatch and the change in
 finite-difference joint velocity across the join.
 
-The next execution test is a mock-controller handoff from an interrupted
-trajectory to a replan from the stopped joint state. Hardware validation
-depends on the actual robot model, its supported ROS 2 driver and controller,
-calibration, and lab-approved safety procedures.
+### ROS 2 mock cancellation and replanning
+
+```bash
+srun --gpus=1 bash run_mock_replan_handoff.sh
+```
+
+The experiment cancels the original trajectory, observes the stopped joint
+state through ROS 2, and uses that state to plan around a programmatically
+inserted obstacle. The same Panda mock controller executes the new trajectory.
+
+| Measurement | One RTX 4090 run |
+|---|---:|
+| Cancellation request to `CANCELED` | 21.87 ms |
+| Cancellation request to stable joint-state observation | 209.75 ms |
+| Replanning solve time | 345.93 ms |
+| Replanned waypoints / execution feedback samples | 79 / 72 |
+| Maximum joint-angle mismatch at resumed start | 3.61 × 10⁻⁸ rad |
+| Largest per-joint tracking RMSE on resumed motion | 0.00242 rad |
+
+The resumed action returned `SUCCEEDED`, the launch stopped, and Slurm
+reported exit code 0. The stabilization time includes the observation window.
+The solve time excludes cancellation, candidate search, and dispatch.
+This scenario uses a simulated controller and a programmatically placed box.
+The separate depth benchmark uses simulated camera input.
+The session folder under `experiments/results/mock_handoff.*` contains the
+initial trajectory, stopped state, replanned trajectory, and planning log.
 
 ## Limitations
 
