@@ -293,8 +293,19 @@ The standalone MuJoCo depth calibration can be run with
 frame from a fixed overhead camera, extracts the box pixels using simulator
 geometry labels, and reconstructs the box center in a rotated and translated
 base frame. It assumes a known box height and checks the estimated center
-against simulator ground truth. The dynamic replanning benchmarks use
-programmatic obstacle injection.
+against simulator ground truth. The default dynamic replanning benchmarks use
+programmatic obstacle injection. To exercise the depth input on the GPU server:
+
+```bash
+srun --gpus=1 env PANDA_DEPTH_OBSTACLE=1 bash run_dynamic_replanning.sh
+```
+
+This controlled mode renders each candidate in a separate overhead scene,
+uses simulator segmentation and known box dimensions, and sends the recovered
+center to cuRobo's collision world. The existing current-state and blocked-path
+checks still gate replanning toward the original terminal pose. Its artifacts
+use the `curobo_depth_replanning` prefix. The local depth fixture has been
+validated independently. The GPU integration requires a Slurm run.
 
 ## Limitations
 

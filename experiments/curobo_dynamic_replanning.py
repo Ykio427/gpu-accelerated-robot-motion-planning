@@ -32,10 +32,12 @@ from curobo_obstacle_visualization import (
     resample_trajectory,
 )
 
-VIDEO_PATH = RESULT_DIR / "curobo_dynamic_replanning.mp4"
-POSTER_PATH = RESULT_DIR / "curobo_dynamic_replanning.png"
-CSV_PATH = RESULT_DIR / "curobo_dynamic_replanning_trajectory.csv"
-METRICS_PATH = RESULT_DIR / "curobo_dynamic_replanning_metrics.json"
+USE_DEPTH = os.environ.get("PANDA_DEPTH_OBSTACLE") == "1"
+ARTIFACT_STEM = "curobo_depth_replanning" if USE_DEPTH else "curobo_dynamic_replanning"
+VIDEO_PATH = RESULT_DIR / f"{ARTIFACT_STEM}.mp4"
+POSTER_PATH = RESULT_DIR / f"{ARTIFACT_STEM}.png"
+CSV_PATH = RESULT_DIR / f"{ARTIFACT_STEM}_trajectory.csv"
+METRICS_PATH = RESULT_DIR / f"{ARTIFACT_STEM}_metrics.json"
 DYNAMIC_WORLD_NAME = "collision_table.yml"
 DYNAMIC_WORLD_PATH = (
     PROJECT
@@ -172,6 +174,7 @@ def plan_with_dynamic_obstacle():
     candidate_sizes = (0.035, 0.045, 0.055)
     last_start_status = None
     last_path_status = None
+    depth_measurement = None
 
     for size in candidate_sizes:
         for fraction in candidate_fractions:
@@ -187,6 +190,15 @@ def plan_with_dynamic_obstacle():
                 [size, size, max(0.06, size * 1.5)],
                 dtype=np.float64,
             )
+            if USE_DEPTH:
+                from mujoco_depth_fixture import capture_box_center
+
+                center, point_count, _ = capture_box_center(candidate_position, candidate_dims)
+                depth_measurement = {
+                    "point_count": point_count,
+                    "center_error_m": float(np.linalg.norm(center - candidate_position)),
+                }
+                candidate_position = center
             world_dict = yaml.safe_load(
                 DYNAMIC_WORLD_PATH.read_text(encoding="utf-8")
             )
@@ -297,6 +309,7 @@ def plan_with_dynamic_obstacle():
         "blocker_position": blocker_position,
         "blocker_dims": blocker_dims,
         "blocked_index": blocked_index,
+        "depth_measurement": depth_measurement,
         "initial_min_distance": initial_min_distance,
         "replanned_min_distance": replanned_min_distance,
     }
@@ -625,6 +638,8 @@ def save_results(result):
             4,
         ),
         "dynamic_obstacle_dims_m": result["blocker_dims"].tolist(),
+        "obstacle_source": "simulated_depth" if USE_DEPTH else "programmatic",
+        "depth_measurement": result["depth_measurement"],
         "dynamic_obstacle_path_fraction": round(
             result["blocked_index"] / (len(result["initial"]) - 1),
             4,

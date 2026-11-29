@@ -14,4 +14,8 @@ python experiments/curobo_dynamic_replanning.py
 
 echo
 echo "Dynamic replanning artifacts:"
-ls -lh   experiments/results/curobo_dynamic_replanning.mp4   experiments/results/curobo_dynamic_replanning.png   experiments/results/curobo_dynamic_replanning_metrics.json   experiments/results/curobo_dynamic_replanning_trajectory.csv
+stem=experiments/results/curobo_dynamic_replanning
+if [[ "${PANDA_DEPTH_OBSTACLE:-0}" == 1 ]]; then
+  stem=experiments/results/curobo_depth_replanning
+fi
+ls -lh "$stem.mp4" "$stem.png" "${stem}_metrics.json" "${stem}_trajectory.csv"
