@@ -416,8 +416,16 @@ An experimental runtime mode (`PANDA_ONLINE_DEPTH=1`) requests a fresh
 MuJoCo frame while the slowed mock trajectory is active. The frame must
 match the prevalidated fixed-box observation before it triggers cancellation.
 The planner then uses the refreshed estimate. The report records request-to-cancel
-latency separately from rendering and reconstruction. This mode has passed
-local depth-fixture checks and awaits full GPU and ROS 2 validation.
+latency separately from rendering and reconstruction.
+
+On one RTX 4090 run, the frame request to cancel request took 300.15 ms,
+and cancellation to stable joint-state observation took 219.76 ms.
+Replanning took 474.56 ms of solver time and produced 81 waypoints.
+The resumed action returned `SUCCEEDED` with 74 feedback samples and a
+largest per-joint RMSE of 0.00251 rad. Slurm exited with code 0.
+The observed stopped pose matched the first original waypoint within
+reported precision. This run validates the frame-gated action sequence
+and leaves interruption after measurable initial motion to future tests.
 
 ## Limitations
 
