@@ -424,8 +424,27 @@ Replanning took 474.56 ms of solver time and produced 81 waypoints.
 The resumed action returned `SUCCEEDED` with 74 feedback samples and a
 largest per-joint RMSE of 0.00251 rad. Slurm exited with code 0.
 The observed stopped pose matched the first original waypoint within
-reported precision. This run validates the frame-gated action sequence
-and leaves interruption after measurable initial motion to future tests.
+reported precision. A subsequent run added a motion gate before the frame
+request and validated interruption after measurable initial motion:
+
+```bash
+srun --gpus=1 env PANDA_ONLINE_DEPTH=1 bash run_mock_replan_handoff.sh
+```
+
+| Measurement | Motion-gated RTX 4090 run |
+|---|---:|
+| Largest observed joint displacement from the first waypoint before frame request | 0.00100024 rad |
+| Frame request to cancel request | 391.26 ms |
+| Cancel request to stable joint-state observation | 248.70 ms |
+| Replanning solver time | 347.87 ms |
+| Resumed waypoints / feedback samples | 78 / 71 |
+| Maximum resumed start mismatch | 5.94 × 10⁻⁸ rad |
+| Largest per-joint tracking RMSE | 0.00261 rad |
+
+The old action returned `CANCELED`, the resumed action returned
+`SUCCEEDED`, and Slurm exited with code 0. The frame request is gated on
+observed joint motion and uses a slowed mock trajectory and a fixed,
+prevalidated simulation obstacle.
 
 ## Limitations
 
