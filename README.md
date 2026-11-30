@@ -410,7 +410,14 @@ mock launch shut down normally.
 The frame is captured before execution and cancellation is scheduled.
 The measurements describe separate stages of one controlled run.
 The 381.25 ms value is planner solve time and excludes capture, cancellation,
-and dispatch. Online frame-triggered cancellation remains future work.
+and dispatch.
+
+An experimental runtime mode (`PANDA_ONLINE_DEPTH=1`) requests a fresh
+MuJoCo frame while the slowed mock trajectory is active. The frame must
+match the prevalidated fixed-box observation before it triggers cancellation.
+The planner then uses the refreshed estimate. The report records request-to-cancel
+latency separately from rendering and reconstruction. This mode has passed
+local depth-fixture checks and awaits full GPU and ROS 2 validation.
 
 ## Limitations
 

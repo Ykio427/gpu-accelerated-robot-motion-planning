@@ -28,7 +28,7 @@ def wait_for(node, condition, timeout):
         rclpy.spin_once(node, timeout_sec=min(0.05, max(0.0, deadline - monotonic())))
 
 
-def load_goal(path, minimum_duration=0.5):
+def load_goal(path, minimum_duration=0.5, time_scale=2.0):
     goal = FollowJointTrajectory.Goal()
     goal.trajectory.joint_names = JOINTS
     previous_time = -1.0
@@ -42,7 +42,7 @@ def load_goal(path, minimum_duration=0.5):
             previous_time = time_s
             point = JointTrajectoryPoint()
             point.positions = positions
-            point.time_from_start = Duration(seconds=0.5 + 2 * time_s).to_msg()
+            point.time_from_start = Duration(seconds=0.5 + time_scale * time_s).to_msg()
             goal.trajectory.points.append(point)
     if len(goal.trajectory.points) < 2 or previous_time < minimum_duration:
         raise ValueError("Trajectory has insufficient points or duration")
@@ -72,6 +72,18 @@ def run_probe(node, goal, handoff=None):
     wait_for(node, lambda: result.done() or monotonic() >= trigger, 2)
     if result.done():
         raise RuntimeError("Trajectory ended before cancellation")
+    depth_trigger_ms = None
+    depth_failed = False
+    if handoff is not None and (handoff / "online_depth").is_file():
+        requested_frame = monotonic()
+        (handoff / "capture_requested").touch()
+        observed = handoff / "runtime_depth.json"
+        try:
+            wait_for(node, lambda: observed.is_file() or result.done(), 4)
+        except TimeoutError:
+            depth_failed = True
+        depth_failed = depth_failed or not observed.is_file() or result.done()
+        depth_trigger_ms = (monotonic() - requested_frame) * 1000
     requested = monotonic()
     cancel = handle.cancel_goal_async()
     wait_for(node, cancel.done, 5)
@@ -80,6 +92,8 @@ def run_probe(node, goal, handoff=None):
     wait_for(node, result.done, 5)
     if result.result().status != GoalStatus.STATUS_CANCELED:
         raise RuntimeError("Trajectory did not reach CANCELED status")
+    if depth_failed:
+        raise RuntimeError("Canceled mock motion after the runtime depth observation failed")
     canceled = monotonic()
 
     def settled():
@@ -99,6 +113,8 @@ def run_probe(node, goal, handoff=None):
         "stopped_positions_rad": positions,
     }
     if handoff is not None:
+        if depth_trigger_ms is not None:
+            report["capture_request_to_cancel_ms"] = depth_trigger_ms
         stopped_path = handoff / "stopped.json"
         temporary = handoff / "stopped.tmp"
         temporary.write_text(json.dumps(report), encoding="utf-8")
@@ -149,7 +165,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--handoff", type=Path)
     args = parser.parse_args()
-    goal = load_goal(args.trajectory)
+    online = args.handoff is not None and (args.handoff / "online_depth").is_file()
+    goal = load_goal(args.trajectory, time_scale=12.0 if online else 2.0)
     rclpy.init(args=[])
     node = rclpy.create_node("panda_mock_cancel_probe")
     try:

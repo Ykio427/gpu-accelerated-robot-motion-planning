@@ -44,6 +44,7 @@ def prepare_initial_trajectory(output_path):
         observation = {
             "obstacle_source": "simulated_depth",
             "center_m": center.tolist(),
+            "fixture_center_m": truth.tolist(),
             "dimensions_m": dims.tolist(),
             "blocked_waypoint": index,
             "point_count": count,
@@ -82,7 +83,9 @@ def main():
         raise RuntimeError(f"Original terminal state is invalid in the base world: {terminal_status}")
 
     failures = Counter()
-    observation_path = initial_path.with_name("observation.json")
+    observation_path = initial_path.with_name("runtime_depth.json")
+    if not observation_path.is_file():
+        observation_path = initial_path.with_name("observation.json")
     observation = json.loads(observation_path.read_text()) if observation_path.is_file() else None
     # A box centered on the future tool can overlap a different link at the
     # stopped pose. Probe around the future tool in the Panda base frame.
