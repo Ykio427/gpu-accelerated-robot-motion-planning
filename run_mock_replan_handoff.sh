@@ -6,7 +6,11 @@ source .venv-curobo/bin/activate
 export MUJOCO_GL=egl MPLBACKEND=Agg CUROBO_USE_LRU_CACHE=1
 mkdir -p experiments/results
 session=$(mktemp -d experiments/results/mock_handoff.XXXXXXXX)
-timeout 125s python experiments/replan_from_stop.py --prepare "$session/initial.csv"
+prepare_options=()
+if [[ "${PANDA_DEPTH_HANDOFF:-0}" == 1 ]]; then
+  prepare_options=(--depth)
+fi
+timeout 125s python experiments/replan_from_stop.py --prepare "$session/initial.csv" "${prepare_options[@]}"
 timeout --signal=INT --kill-after=10s 240s bash run_mock_cancel_probe.sh \
   --handoff "${session##*/}" &
 probe_pid=$!
