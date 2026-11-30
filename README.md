@@ -8,6 +8,8 @@ The project runs GPU collision-aware trajectory generation on an RTX 4090, injec
 
 ## Highlights
 
+[中文项目导读与前置知识](docs/PROJECT_GUIDE_ZH.md)
+
 - CUDA-accelerated IK, collision checking, and trajectory optimization with cuRobo 0.7.8.
 - Dynamic collision-world updates and online replanning.
 - Automatic blocker validation: current state safe, future path invalidated.
