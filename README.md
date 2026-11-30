@@ -385,6 +385,33 @@ The separate depth benchmark uses simulated camera input.
 The session folder under `experiments/results/mock_handoff.*` contains the
 initial trajectory, stopped state, replanned trajectory, and planning log.
 
+### Simulated depth and ROS 2 mock handoff
+
+```bash
+srun --gpus=1 env PANDA_DEPTH_HANDOFF=1 bash run_mock_replan_handoff.sh
+```
+
+One RTX 4090 run recovered the box center from 172 simulated depth points,
+verified that it blocked waypoint 33 of the original plan, and used the same
+estimate to replan from the controller's observed stopped state. The old
+action returned `CANCELED`, the resumed action returned `SUCCEEDED`, and the
+mock launch shut down normally.
+
+| Measurement | Result |
+|---|---:|
+| Depth capture and reconstruction | 87.17 ms |
+| Box-center error against simulation truth | 0.153 mm |
+| Cancel request to stable joint-state observation | 209.99 ms |
+| Replanning solve from the stopped state | 381.25 ms |
+| Resumed waypoints / feedback samples | 80 / 73 |
+| Maximum resumed start mismatch | 3.57 × 10⁻⁸ rad |
+| Largest per-joint tracking RMSE | 0.00250 rad |
+
+The frame is captured before execution and cancellation is scheduled.
+The measurements describe separate stages of one controlled run.
+The 381.25 ms value is planner solve time and excludes capture, cancellation,
+and dispatch. Online frame-triggered cancellation remains future work.
+
 ## Limitations
 
 - The baseline injects obstacle poses directly. The depth experiment uses simulated frames, simulator object labels, and known box dimensions.
