@@ -446,6 +446,29 @@ The old action returned `CANCELED`, the resumed action returned
 observed joint motion and uses a slowed mock trajectory and a fixed,
 prevalidated simulation obstacle.
 
+### Repeatability and stage timing
+
+```bash
+source .venv-curobo/bin/activate
+srun --gpus=1 python experiments/repeat_depth_pair.py \
+  --paired-csv experiments/results/depth_paired_runs.csv --repeats 10
+srun --gpus=1 bash run_online_depth_repeats.sh 5
+```
+
+The first command finds the truth-success/depth-IK-failure scene in the
+previous CSV. It regenerates that seed's scenario once, then holds the initial
+trajectory, stop configuration, selected box and terminal pose fixed across
+repeats. Truth-first and depth-first order alternate. CUDA-synchronized
+capture, world update, state checks and planner-call wall times are logged
+separately from planner solve time. If regeneration selects another blocker,
+the saved preparation geometry makes that difference inspectable.
+
+The second command repeats the fixed mock handoff and records every exit code
+and log. Successful sessions also retain `execution.json`, including the
+elapsed time from stable feedback to observing the replanned file and from
+sending the resumed goal to acceptance. The former includes process startup,
+planning and file polling. These entry points await GPU and ROS 2 batch validation.
+
 ## Limitations
 
 - The baseline injects obstacle poses directly. The depth experiment uses simulated frames, simulator object labels, and known box dimensions.

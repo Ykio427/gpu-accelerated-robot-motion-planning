@@ -277,7 +277,8 @@ def run_depth_pair(planner, blocker, blocked_state, goal):
     return result
 
 
-def run_scene(planner, tensor_args, retract, offset, scene_id, *, paired=False):
+def run_scene(planner, tensor_args, retract, offset, scene_id, *, paired=False,
+              on_prepared=None):
     base_world = load_base_world()
     update_world(planner, base_world)
 
@@ -324,6 +325,8 @@ def run_scene(planner, tensor_args, retract, offset, scene_id, *, paired=False):
         tensor_args,
         initial[-1],
     )
+    if on_prepared is not None:
+        return on_prepared(blocker, initial, goal_exact)
     replanned, replan_status = solve(
         planner,
         blocker["replan_start"],

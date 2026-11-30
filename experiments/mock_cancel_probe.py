@@ -138,11 +138,13 @@ def run_probe(node, goal, handoff=None):
             report["old_motion_before_depth_request_rad"] = motion_before_trigger
             report["minimum_old_motion_rad"] = MIN_OLD_MOTION_RAD
         stopped_path = handoff / "stopped.json"
+        replan_wait_started = monotonic()
         temporary = handoff / "stopped.tmp"
         temporary.write_text(json.dumps(report), encoding="utf-8")
         temporary.replace(stopped_path)
         replanned_path = handoff / "replanned.csv"
         wait_for(node, replanned_path.is_file, 150)
+        report["stopped_to_replan_observed_ms"] = (monotonic() - replan_wait_started) * 1000
         new_goal = load_goal(replanned_path, minimum_duration=0.0)
         gap = max(abs(a - b) for a, b in zip(
             new_goal.trajectory.points[0].positions, samples[-1][1]))
@@ -157,11 +159,13 @@ def run_probe(node, goal, handoff=None):
             if feedback.joint_names == JOINTS and len(positions) == len(targets) == 7:
                 errors.append([a - b for a, b in zip(positions, targets)])
 
+        resumed_sent = monotonic()
         sent = client.send_goal_async(new_goal, feedback_callback=on_feedback)
         wait_for(node, sent.done, 5)
         handle = sent.result()
         if not handle.accepted:
             raise RuntimeError("Controller rejected the replanned trajectory")
+        report["resumed_send_to_accept_ms"] = (monotonic() - resumed_sent) * 1000
         resumed = handle.get_result_async()
         wait_for(node, resumed.done, 30)
         outcome = resumed.result()
@@ -195,6 +199,8 @@ def main():
         result = run_probe(node, goal, args.handoff)
         payload = json.dumps(result, indent=2) + "\n"
         args.output.write_text(payload, encoding="utf-8")
+        if args.handoff is not None:
+            (args.handoff / "execution.json").write_text(payload, encoding="utf-8")
         print(payload)
     except KeyboardInterrupt:
         raise SystemExit("Mock probe interrupted before completion") from None
