@@ -18,6 +18,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 
 JOINTS = [f"panda_joint{i}" for i in range(1, 8)]
+MIN_OLD_MOTION_RAD = 1e-3
 
 
 def wait_for(node, condition, timeout):
@@ -68,22 +69,41 @@ def run_probe(node, goal, handoff=None):
     if not handle.accepted:
         raise RuntimeError("Mock controller rejected the trajectory")
     result = handle.get_result_async()
-    trigger = monotonic() + (0.62 if handoff is not None else 0.75)
+    accepted_at = monotonic()
+    trigger = accepted_at + (0.62 if handoff is not None else 0.75)
     wait_for(node, lambda: result.done() or monotonic() >= trigger, 2)
     if result.done():
         raise RuntimeError("Trajectory ended before cancellation")
     depth_trigger_ms = None
-    depth_failed = False
+    depth_failure = None
+    motion_before_trigger = None
     if handoff is not None and (handoff / "online_depth").is_file():
-        requested_frame = monotonic()
-        (handoff / "capture_requested").touch()
-        observed = handoff / "runtime_depth.json"
+        initial_positions = goal.trajectory.points[0].positions
+
+        def measured_motion():
+            stamp, positions = samples[-1]
+            if stamp <= trigger:
+                return 0.0
+            return max(abs(a - b) for a, b in zip(positions, initial_positions))
+
         try:
-            wait_for(node, lambda: observed.is_file() or result.done(), 4)
+            wait_for(node, lambda: measured_motion() >= MIN_OLD_MOTION_RAD or result.done(), 3)
         except TimeoutError:
-            depth_failed = True
-        depth_failed = depth_failed or not observed.is_file() or result.done()
-        depth_trigger_ms = (monotonic() - requested_frame) * 1000
+            depth_failure = "Old trajectory did not produce measurable joint motion"
+        if result.done():
+            raise RuntimeError("Old action ended before the runtime depth request")
+        if depth_failure is None:
+            motion_before_trigger = measured_motion()
+            requested_frame = monotonic()
+            (handoff / "capture_requested").touch()
+            observed = handoff / "runtime_depth.json"
+            try:
+                wait_for(node, lambda: observed.is_file() or result.done(), 4)
+            except TimeoutError:
+                pass
+            if not observed.is_file() or result.done():
+                depth_failure = "Runtime depth observation failed"
+            depth_trigger_ms = (monotonic() - requested_frame) * 1000
     requested = monotonic()
     cancel = handle.cancel_goal_async()
     wait_for(node, cancel.done, 5)
@@ -92,8 +112,8 @@ def run_probe(node, goal, handoff=None):
     wait_for(node, result.done, 5)
     if result.result().status != GoalStatus.STATUS_CANCELED:
         raise RuntimeError("Trajectory did not reach CANCELED status")
-    if depth_failed:
-        raise RuntimeError("Canceled mock motion after the runtime depth observation failed")
+    if depth_failure:
+        raise RuntimeError(f"{depth_failure}; mock motion canceled")
     canceled = monotonic()
 
     def settled():
@@ -115,6 +135,8 @@ def run_probe(node, goal, handoff=None):
     if handoff is not None:
         if depth_trigger_ms is not None:
             report["capture_request_to_cancel_ms"] = depth_trigger_ms
+            report["old_motion_before_depth_request_rad"] = motion_before_trigger
+            report["minimum_old_motion_rad"] = MIN_OLD_MOTION_RAD
         stopped_path = handoff / "stopped.json"
         temporary = handoff / "stopped.tmp"
         temporary.write_text(json.dumps(report), encoding="utf-8")
